@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functional Form: Every Way to Shape a Linear Regression · Corrado Botta</title>
+<meta name="description" content="Thirteen functional forms of the linear regression model, from logarithms, quadratics and reciprocals to dummies and interactions: how to read the coefficients, what each form looks like and what it says on real wage data, with Python code written from scratch.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lora:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/css/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://corradobotta.github.io/articles/functional-form.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Corrado Botta">
+<meta property="og:title" content="Functional Form: Every Way to Shape a Linear Regression">
+<meta property="og:description" content="Thirteen functional forms of the linear regression model, from logarithms, quadratics and reciprocals to dummies and interactions: how to read the coefficients, what each form looks like and what it says on real wage data, with Python code written from scratch.">
+<meta property="og:url" content="https://corradobotta.github.io/articles/functional-form.html">
+<meta property="og:image" content="https://corradobotta.github.io/assets/img/articles/functional-form-og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "Functional Form: Every Way to Shape a Linear Regression",
+  "description": "Thirteen functional forms of the linear regression model, from logarithms, quadratics and reciprocals to dummies and interactions: how to read the coefficients, what each form looks like and what it says on real wage data, with Python code written from scratch.",
+  "image": "https://corradobotta.github.io/assets/img/articles/functional-form-og.png",
+  "datePublished": "2026-12-21",
+  "author": {
+    "@type": "Person",
+    "name": "Corrado Botta",
+    "url": "https://corradobotta.github.io/"
+  },
+  "mainEntityOfPage": "https://corradobotta.github.io/articles/functional-form.html"
+}
+</script>
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/img/apple-touch-icon.png">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script data-goatcounter="https://corradobotta.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</head>
+<body>
+
+<header class="site-header">
+  <nav class="nav">
+    <a class="nav-brand" href="../index.html">Corrado Botta</a>
+    <button class="nav-toggle" aria-label="Toggle navigation">&#9776;</button>
+    <ul class="nav-links">
+      <li><a href="../index.html">Home</a></li>
+      <li><a href="../research.html">Research</a></li>
+      <li><a href="../cv.html">CV</a></li>
+      <li><a href="../teaching.html">Teaching</a></li>
+      <li><a href="../articles.html" aria-current="page">Articles</a></li>
+      <li><a href="../collaborations.html">Collaborations</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main class="container article">
+
+  <header class="page-header">
+    <p class="article-kicker"><a href="../articles.html">Articles</a> &middot; Econometrics</p>
+    <h1>Functional Form: Every Way to Shape a Linear Regression</h1>
+    <p class="article-meta">Corrado Botta &middot; 21 December 2026 &middot; 12 min read</p>
+  </header>
+
+  <p>The name "linear regression" suggests a straight line, but the model is far more flexible than that. What OLS needs is linearity in the parameters, not in the variables: as long as each coefficient multiplies something we can compute from the data, we are free to use logs, squares, reciprocals, dummies or products of variables. With these ingredients the same estimator draws curves, lines that bend at a threshold, parallel lines for different groups and lines whose slope depends on another variable.</p>
+
+  <p>The price of this flexibility is that the coefficients no longer mean the same thing in every model. The goal of this article is to make that reading automatic. We go through thirteen functional forms on a single dataset, so that only the form changes from one section to the next, and for each one we look at how the coefficients are interpreted, what the fitted model looks like and what it says about wages.</p>
+
+  <p>All estimates are computed from scratch with NumPy; SciPy provides only the Student t distribution for the p-values.</p>
+
+  <p class="video-note">A video version of this article is <a href="https://youtu.be/GnN2TFmLcak" target="_blank" rel="noopener" data-goatcounter-click="youtube-functional-form" data-goatcounter-title="YouTube: functional form">on YouTube</a>.</p>
+
+<pre><code class="language-python">import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy import stats
+import wooldridge as woo
+
+d = woo.data("wage1")
+wage, lwage, educ, exper, tenure = (d[c].to_numpy(float) for c in ["wage", "lwage", "educ", "exper", "tenure"])
+female, married = d["female"].to_numpy(float), d["married"].to_numpy(float)
+
+def ols(y, X, names):
+    X = np.column_stack([np.ones(len(y))] + X)
+    n, k1 = X.shape
+    XtX_inv = np.linalg.inv(X.T @ X)
+    b = XtX_inv @ X.T @ y
+    u = y - X @ b
+    s2 = u @ u / (n - k1)
+    se = np.sqrt(s2 * np.diag(XtX_inv))
+    p = 2 * stats.t.sf(np.abs(b / se), n - k1)
+    sst = ((y - y.mean()) ** 2).sum()
+    r2, r2a = 1 - u @ u / sst, 1 - s2 / (sst / (n - 1))
+    for name, bj, sj, pj in zip(["const"] + names, b, se, p):
+        stars = "***" if pj &lt; 0.01 else "**" if pj &lt; 0.05 else "*" if pj &lt; 0.10 else ""
+        print(f"{name:16s}{bj:10.4f}{stars:&lt;4s}({sj:.4f})")
+    print(f"R2 = {r2:.3f}   adjusted R2 = {r2a:.3f}   n = {n}")
+    return dict(b=dict(zip(["const"] + names, b)), V=s2 * XtX_inv, r2a=r2a)
+
+def scatter(x, y, xlabel, ylabel):
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.scatter(x, y, s=8, color="0.6", alpha=0.4)
+    ax.set(xlabel=xlabel, ylabel=ylabel)
+    return ax
+
+g = np.linspace(1, 50, 300)
+e = np.linspace(4, 18, 50)</code></pre>
+
+  <h2>The baseline model</h2>
+
+  <p>All the examples use the 526 workers of the Wooldridge dataset WAGE1, from 1976, with the hourly wage in dollars and education and experience measured in years. The starting point is the simplest model,</p>
+  $$wage = \beta_0 + \beta_1\, educ + \beta_2\, exper + u ,$$
+  <p>where \(u\) collects everything else that affects wages. Here \(\beta_1\) is the change in the hourly wage for one more year of education, holding experience fixed: geometrically, it is the slope of the line in the plane of wage and education. \(\beta_2\) has the same reading for experience, and \(\beta_0\) is the wage predicted for a worker with no education and no experience, a value that rarely has an economic meaning.</p>
+  <p>The function <code>ols</code> below solves the normal equations and prints every estimate with its standard error in parentheses and stars for significance (* at 10%, ** at 5%, *** at 1%). Every later section calls it with a different set of regressors.</p>
+
+<pre><code class="language-python">m0 = ols(wage, [educ, exper], ["educ", "exper"])
+ax = scatter(educ, wage, "education (years)", "wage ($)")
+x = np.linspace(0, 18, 50)
+ax.plot(x, m0["b"]["const"] + m0["b"]["educ"] * x + m0["b"]["exper"] * exper.mean(), lw=2)
+plt.show()</code></pre>
+
+<pre class="output">const              -3.3905*** (0.7666)
+educ                0.6443*** (0.0538)
+exper               0.0701*** (0.0110)
+R2 = 0.225   adjusted R2 = 0.222   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-baseline.svg" alt="Scatter plot of hourly wage against years of education with the fitted regression line.">
+    <figcaption>Wage and education, with the fitted line at average experience.</figcaption>
+  </figure>
+
+  <p>One more year of education adds about $0.64 per hour for workers with the same experience. Every form that follows changes one piece of this model.</p>
+
+  <h2>Logarithms</h2>
+
+  <p>Logarithms turn absolute changes into relative ones, and they are the most common way to bend a linear model. Depending on whether we take the log of \(y\), of \(x\), or of both, the same coefficient \(\beta_1\) answers a different question:</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Model</th><th>Form</th><th>How to read \(\beta_1\)</th></tr></thead>
+      <tbody>
+        <tr><td>level-level</td><td>\(y = \beta_0 + \beta_1 x\)</td><td>\(y\) changes by \(\beta_1\) per unit of \(x\)</td></tr>
+        <tr><td>log-level</td><td>\(\log y = \beta_0 + \beta_1 x\)</td><td>\(y\) changes by \(100\beta_1\)% per unit of \(x\)</td></tr>
+        <tr><td>level-log</td><td>\(y = \beta_0 + \beta_1 \log x\)</td><td>\(y\) changes by \(\beta_1/100\) per 1% of \(x\)</td></tr>
+        <tr><td>log-log</td><td>\(\log y = \beta_0 + \beta_1 \log x\)</td><td>\(y\) changes by \(\beta_1\)% per 1% of \(x\)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>In the log-level model the coefficient is a semi-elasticity, a percentage change in \(y\) for a unit change in \(x\); in the log-log model it is an elasticity, a percentage change for a percentage change. Logs require positive values, and they also reduce the weight of the few very high wages in the data. We estimate the four versions with experience as \(x\), keeping education in levels.</p>
+
+<pre><code class="language-python">lx = np.log(exper)
+specs = [(wage, exper, "level-level"), (lwage, exper, "log-level"), (wage, lx, "level-log"), (lwage, lx, "log-log")]
+fig, axes = plt.subplots(1, 4, figsize=(14, 3.4))
+for ax, (y, x, title) in zip(axes, specs):
+    print(title)
+    m = ols(y, [educ, x], ["educ", "x"])
+    ax.scatter(x, y, s=6, color="0.6", alpha=0.4)
+    xs = np.linspace(x.min(), x.max(), 100)
+    ax.plot(xs, m["b"]["const"] + m["b"]["educ"] * educ.mean() + m["b"]["x"] * xs, lw=2)
+    ax.set_title(title)
+plt.tight_layout()
+plt.show()</code></pre>
+
+<pre class="output">level-level
+const              -3.3905*** (0.7666)
+educ                0.6443*** (0.0538)
+x                   0.0701*** (0.0110)
+R2 = 0.225   adjusted R2 = 0.222   n = 526
+log-level
+const               0.2169**  (0.1086)
+educ                0.0979*** (0.0076)
+x                   0.0103*** (0.0016)
+R2 = 0.249   adjusted R2 = 0.246   n = 526
+level-log
+const              -4.5641*** (0.7894)
+educ                0.6271*** (0.0514)
+x                   1.0784*** (0.1335)
+R2 = 0.257   adjusted R2 = 0.255   n = 526
+log-log
+const               0.0121    (0.1107)
+educ                0.0961*** (0.0072)
+x                   0.1685*** (0.0187)
+R2 = 0.295   adjusted R2 = 0.292   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-logs.svg" alt="Four scatter plots of wage or log wage against experience or log experience, each with its fitted line.">
+    <figcaption>The same data in the four scales.</figcaption>
+  </figure>
+
+  <p>The four lines look different only because the axes are different. One more year of experience adds $0.07 per hour in levels, or 1.03% of the wage in the log-level model; 1% more experience adds about one cent (level-log) or 0.17% of the wage (log-log). The last number is an elasticity: a 10% increase in experience goes with a 1.7% higher wage.</p>
+
+  <h2>Quadratic terms</h2>
+
+  <p>A straight line forces every year of experience to have the same effect, which is implausible: the first years on the job teach more than the thirtieth. Adding the square of \(x\),</p>
+  $$y = \beta_0 + \beta_1 x + \beta_2 x^2 + u ,$$
+  <p>lets the line bend. The effect of one more unit of \(x\) is now \(\beta_1 + 2\beta_2 x\), so it depends on where we are on the curve: geometrically, it is the slope of the tangent at \(x\). This also means that \(\beta_1\) on its own is only the effect at \(x = 0\). When \(\beta_2\) is negative the effect shrinks as \(x\) grows and reaches zero at the turning point \(x^* = -\beta_1/(2\beta_2)\), beyond which the curve goes down.</p>
+
+<pre><code class="language-python">mq = ols(wage, [educ, exper, exper ** 2], ["educ", "exper", "exper2"])
+b = mq["b"]
+turn = -b["exper"] / (2 * b["exper2"])
+print(f"turning point: {turn:.1f} years; effect of the 1st year: {b['exper'] + 2 * b['exper2']:.3f}; of the 20th: {b['exper'] + 40 * b['exper2']:.3f}")
+f = lambda x: b["const"] + b["educ"] * educ.mean() + b["exper"] * x + b["exper2"] * x ** 2
+ax = scatter(exper, wage, "experience (years)", "wage ($)")
+ax.plot(g, f(g), lw=2)
+for x0 in (5, 25):
+    s = b["exper"] + 2 * b["exper2"] * x0
+    ax.plot([x0 - 7, x0 + 7], [f(x0) - 7 * s, f(x0) + 7 * s], color="C1")
+ax.axvline(turn, color="C3", ls=":")
+ax.set_ylim(0, 17)
+plt.show()</code></pre>
+
+<pre class="output">const              -3.9649*** (0.7522)
+educ                0.5953*** (0.0530)
+exper               0.2683*** (0.0369)
+exper2             -0.0046*** (0.0008)
+R2 = 0.269   adjusted R2 = 0.265   n = 526
+turning point: 29.1 years; effect of the 1st year: 0.259; of the 20th: 0.084</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-quadratic.svg" alt="Scatter of wage against experience with a fitted parabola, two tangent lines and a dotted vertical line at the turning point.">
+    <figcaption>The quadratic fit, its tangents at 5 and 25 years, and the turning point.</figcaption>
+  </figure>
+
+  <p>The first year of experience is worth $0.26 per hour, the twentieth only $0.08, and the fitted wage peaks after about 29 years. Before reading the downward part of the curve as a real decline, it is worth checking how many workers lie beyond the turning point: here they are about one in five, enough to take the curvature seriously, but the decline itself rests on relatively few observations.</p>
+
+  <h2>Polynomials</h2>
+
+  <p>If one bend is good, are two better? A cubic term adds a second bend, and the effect of \(x\) becomes \(\beta_1 + 2\beta_2 x + 3\beta_3 x^2\). Each new power costs a parameter and makes the curve harder to interpret, so it should stay in the model only if the data need it. To keep the coefficients readable we divide the square by 100 and the cube by 1,000; this changes the scale of the estimates, not the fitted curve.</p>
+
+<pre><code class="language-python">mc = ols(wage, [educ, exper, exper ** 2 / 100, exper ** 3 / 1000], ["educ", "exper", "exper2/100", "exper3/1000"])
+c = mc["b"]
+ax = scatter(exper, wage, "experience (years)", "wage ($)")
+ax.plot(g, f(g), lw=2, label="quadratic")
+ax.plot(g, c["const"] + c["educ"] * educ.mean() + c["exper"] * g + c["exper2/100"] * g ** 2 / 100 + c["exper3/1000"] * g ** 3 / 1000, "--", lw=2, label="cubic")
+ax.set_ylim(0, 17)
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const              -4.1462*** (0.8011)
+educ                0.5959*** (0.0531)
+exper               0.3192*** (0.0855)
+exper2/100         -0.7483*   (0.4429)
+exper3/1000         0.0415    (0.0629)
+R2 = 0.270   adjusted R2 = 0.264   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-poly.svg" alt="Quadratic and cubic fits of wage on experience, almost identical.">
+    <figcaption>Quadratic and cubic fits.</figcaption>
+  </figure>
+
+  <p>The cubic term is far from significant and the two curves are almost indistinguishable: here the quadratic already captures the shape of the data.</p>
+
+  <h2>Reciprocal</h2>
+
+  <p>The quadratic always turns down eventually. When theory says that an effect fades but never reverses, the reciprocal is a better choice:</p>
+  $$y = \beta_0 + \beta_1 \frac{1}{x} + u .$$
+  <p>The effect of \(x\) is \(-\beta_1/x^2\): large when \(x\) is small and quickly fading as \(x\) grows. With \(\beta_1 < 0\), \(y\) rises with \(x\) at a decreasing rate and never turns down; as \(x\) grows, \(y\) approaches \(\beta_0\) (plus the other terms of the model), which is the horizontal asymptote of the curve.</p>
+
+<pre><code class="language-python">mr = ols(wage, [educ, 1 / exper], ["educ", "1/exper"])
+r = mr["b"]
+level = r["const"] + r["educ"] * educ.mean()
+ax = scatter(exper, wage, "experience (years)", "wage ($)")
+ax.plot(g, level + r["1/exper"] / g, lw=2)
+ax.axhline(level, color="C3", ls=":")
+ax.set_ylim(0, 17)
+plt.show()</code></pre>
+
+<pre class="output">const              -0.5878    (0.6570)
+educ                0.5745*** (0.0512)
+1/exper            -4.2771*** (0.6093)
+R2 = 0.237   adjusted R2 = 0.234   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-recip.svg" alt="Reciprocal fit of wage on experience flattening towards a dotted horizontal asymptote.">
+    <figcaption>The reciprocal fit and its asymptote.</figcaption>
+  </figure>
+
+  <p>In this form the first year of experience adds $4.28 per hour and the tenth only $0.04: almost all the gain is concentrated at the start of a career. The data, however, prefer the quadratic, as we will see when we compare the forms.</p>
+
+  <h2>Piecewise linear</h2>
+
+  <p>Sometimes the relationship is straight but changes slope at a known point: a career stage, a tax bracket, a regulatory threshold. A piecewise linear model lets the slope change at a threshold \(c\) without making the line jump:</p>
+  $$y = \beta_0 + \beta_1 x + \beta_2 (x - c)\,\mathbf{1}[x > c] + u ,$$
+  <p>where \(\mathbf{1}[x > c]\) equals one above the threshold and zero below. Below \(c\) the slope is \(\beta_1\); above it, \(\beta_1 + \beta_2\). The coefficient \(\beta_2\) is therefore the change in slope, and its t statistic tests whether the break is real. The threshold should come from theory and be fixed before looking at the results; here we use 20 years of experience.</p>
+
+<pre><code class="language-python">mk = ols(wage, [educ, exper, np.maximum(exper - 20, 0)], ["educ", "exper", "above20"])
+k = mk["b"]
+ax = scatter(exper, wage, "experience (years)", "wage ($)")
+ax.plot(g, k["const"] + k["educ"] * educ.mean() + k["exper"] * g + k["above20"] * np.maximum(g - 20, 0), lw=2)
+ax.axvline(20, color="C3", ls=":")
+ax.set_ylim(0, 17)
+plt.show()</code></pre>
+
+<pre class="output">const              -3.8334*** (0.7531)
+educ                0.6047*** (0.0531)
+exper               0.1848*** (0.0245)
+above20            -0.2200*** (0.0424)
+R2 = 0.263   adjusted R2 = 0.259   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-kink.svg" alt="Piecewise linear fit of wage on experience with a break at 20 years.">
+    <figcaption>Two slopes joined at 20 years of experience.</figcaption>
+  </figure>
+
+  <p>Up to 20 years each year of experience adds $0.18 per hour; after 20 years the slope is −$0.04, essentially flat. The change in slope is strongly significant, which tells the same story as the quadratic with a simpler reading: two straight lines joined at 20 years.</p>
+
+  <h2>Standardized variables</h2>
+
+  <p>Education and experience are both measured in years, but a year of education and a year of experience are very different things, and in many applications the regressors do not even share a unit. Standardizing every variable, \(z = (v - \bar v)/s_v\), puts them on a common scale. The coefficient then reads as the change in \(y\), in standard deviations, for one standard deviation more of \(x\), and it can be compared across regressors. Standardizing does not change t statistics or \(R^2\): it only rescales the coefficients.</p>
+
+<pre><code class="language-python">z = lambda v: (v - v.mean()) / v.std()
+ms = ols(z(wage), [z(educ), z(exper)], ["educ", "exper"])
+ax = scatter(z(educ), z(wage), "regressor (standard deviations)", "wage (standard deviations)")
+ax.scatter(z(exper), z(wage), s=8, color="C1", alpha=0.25)
+x = np.linspace(-3, 3, 50)
+ax.plot(x, ms["b"]["educ"] * x, lw=2, label="education")
+ax.plot(x, ms["b"]["exper"] * x, lw=2, label="experience")
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const               0.0000    (0.0385)
+educ                0.4831*** (0.0403)
+exper               0.2576*** (0.0403)
+R2 = 0.225   adjusted R2 = 0.222   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-std.svg" alt="Standardized wage against standardized education and experience, with two lines through the origin of different slope.">
+    <figcaption>On the same scale, the slopes are the standardized coefficients.</figcaption>
+  </figure>
+
+  <p>On the same scale, the slopes of the two lines are the standardized coefficients: one standard deviation more of education raises the wage by 0.48 standard deviations, one standard deviation more of experience by 0.26. Education weighs almost twice as much.</p>
+
+  <h2>Dummy variables</h2>
+
+  <p>Qualitative information enters the model through dummy variables, which equal one for one group and zero for the other. With the dummy \(d\) for women,</p>
+  $$y = \beta_0 + \delta_0\, d + \beta_1 x + u ,$$
+  <p>the coefficient \(\delta_0\) is the difference in the expected wage between women and men with the same value of \(x\). Geometrically, the dummy shifts the line up or down by \(\delta_0\) and leaves its slope unchanged, so we get two parallel lines. The group with \(d = 0\), here men, is the base group against which the difference is measured.</p>
+
+<pre><code class="language-python">mf = ols(wage, [female, educ, exper], ["female", "educ", "exper"])
+m = mf["b"]
+a = m["const"] + m["exper"] * exper.mean()
+ax = scatter(educ, wage, "education (years)", "wage ($)")
+ax.plot(e, a + m["educ"] * e, lw=2, label="men")
+ax.plot(e, a + m["female"] + m["educ"] * e, lw=2, label="women")
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const              -1.7345**  (0.7536)
+female             -2.1555*** (0.2703)
+educ                0.6026*** (0.0511)
+exper               0.0642*** (0.0104)
+R2 = 0.309   adjusted R2 = 0.305   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-dummy.svg" alt="Two parallel lines for men and women in a scatter of wage against education.">
+    <figcaption>A dummy shifts the line.</figcaption>
+  </figure>
+
+  <p>With the same education and experience, women earn $2.16 less per hour than men, with a t statistic close to −8.</p>
+
+  <h2>Several categories</h2>
+
+  <p>A qualitative variable with more than two categories, such as the region of residence, enters with one dummy for each category except one. The omitted category is the base group, and each coefficient is the difference from it. Including all the dummies together with the intercept would be a mistake, known as the dummy variable trap: the dummies add up to one for every observation, exactly like the constant, so the regressors are perfectly collinear and OLS cannot be computed.</p>
+
+<pre><code class="language-python">regions = ["northcen", "south", "west"]
+mg = ols(wage, [d[r].to_numpy(float) for r in regions] + [educ, exper], regions + ["educ", "exper"])
+m = mg["b"]
+a = m["const"] + m["exper"] * exper.mean()
+ax = scatter(educ, wage, "education (years)", "wage ($)")
+for label, shift in [("northeast (base)", 0.0)] + [(r, m[r]) for r in regions]:
+    ax.plot(e, a + shift + m["educ"] * e, lw=2, label=label)
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const              -2.9620*** (0.8164)
+northcen           -0.7781*   (0.4106)
+south              -0.6844*   (0.3827)
+west                0.3033    (0.4547)
+educ                0.6392*** (0.0538)
+exper               0.0714*** (0.0109)
+R2 = 0.239   adjusted R2 = 0.231   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-regions.svg" alt="Four parallel lines, one per region, in a scatter of wage against education.">
+    <figcaption>One line per region.</figcaption>
+  </figure>
+
+  <p>With the Northeast as base group, wages are $0.78 lower per hour in the North Central region and $0.68 lower in the South, both significant only at 10%, while the West is not different from the Northeast. Each region gets its own parallel line.</p>
+
+  <h2>Dummies in a log model</h2>
+
+  <p>When the dependent variable is in logs, it is tempting to read a dummy coefficient as a percentage difference by multiplying it by 100. This is only an approximation, accurate for small coefficients. The exact percentage difference between the two groups is</p>
+  $$\%\Delta y = 100\,\big(e^{\delta_0} - 1\big) ,$$
+  <p>and the gap between the two numbers grows with the size of \(\delta_0\).</p>
+
+<pre><code class="language-python">ml = ols(lwage, [female, educ, exper], ["female", "educ", "exper"])
+delta = ml["b"]["female"]
+print(f"approximate: {100 * delta:.1f}%   exact: {100 * (np.exp(delta) - 1):.1f}%")</code></pre>
+
+<pre class="output">const               0.4808*** (0.1050)
+female             -0.3436*** (0.0377)
+educ                0.0913*** (0.0071)
+exper               0.0094*** (0.0014)
+R2 = 0.353   adjusted R2 = 0.349   n = 526
+approximate: -34.4%   exact: -29.1%</pre>
+
+  <p>The approximation says that women earn 34.4% less than men with the same education and experience; the exact figure is 29.1%. A difference of five percentage points is far from negligible.</p>
+
+  <h2>Dummy × continuous</h2>
+
+  <p>A dummy alone moves the line; multiplying it by a continuous variable lets the slope change too:</p>
+  $$y = \beta_0 + \delta_0 d + \beta_1 x + \delta_1\, d \cdot x + u .$$
+  <p>For the base group the slope is \(\beta_1\); for the other group it is \(\beta_1 + \delta_1\). The coefficient on the interaction, \(\delta_1\), is therefore the difference in slopes, and \(\delta_0\) the difference in intercepts, that is, between the two groups at \(x = 0\). The two lines are no longer parallel.</p>
+
+<pre><code class="language-python">mx = ols(lwage, [female, educ, exper, female * exper], ["female", "educ", "exper", "female*exper"])
+m = mx["b"]
+a = m["const"] + m["educ"] * educ.mean()
+ax = scatter(exper, lwage, "experience (years)", "log(wage)")
+ax.plot(g, a + m["exper"] * g, lw=2, label="men")
+ax.plot(g, a + m["female"] + (m["exper"] + m["female*exper"]) * g, lw=2, label="women")
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const               0.3624*** (0.1092)
+female             -0.1780*** (0.0600)
+educ                0.0939*** (0.0071)
+exper               0.0143*** (0.0020)
+female*exper       -0.0097*** (0.0027)
+R2 = 0.368   adjusted R2 = 0.363   n = 526</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-dxc.svg" alt="Two lines with different slopes for men and women in a scatter of log wage against experience.">
+    <figcaption>Different slopes for men and women.</figcaption>
+  </figure>
+
+  <p>In the log of the wage, one more year of experience is worth 1.4% for men and only 0.5% for women, and the difference is significant at 1%. The two lines diverge: the wage gap between men and women widens with experience.</p>
+
+  <h2>Dummy × dummy</h2>
+
+  <p>Two dummies and their product split the sample into four groups. With \(d_1\) for women and \(d_2\) for married workers,</p>
+  $$y = \beta_0 + \delta_1 d_1 + \delta_2 d_2 + \delta_3\, d_1 d_2 + u ,$$
+  <p>the base group is single men. \(\delta_1\) is the difference between single women and single men, \(\delta_2\) the difference between married and single men, and \(\delta_3\) measures how much the effect of marriage differs between women and men. It is a difference in differences, the same logic used to evaluate policies by comparing a treated and a control group before and after.</p>
+
+<pre><code class="language-python">mm = ols(lwage, [female, married, female * married, educ, exper], ["female", "married", "female*married", "educ", "exper"])
+m = mm["b"]
+for name, f_, m_ in [("single men", 0, 0), ("married men", 0, 1), ("single women", 1, 0), ("married women", 1, 1)]:
+    print(f"{name:14s}{100 * (m['female'] * f_ + m['married'] * m_ + m['female*married'] * f_ * m_):+6.1f}%")</code></pre>
+
+<pre class="output">const               0.3563*** (0.1049)
+female             -0.1107*   (0.0589)
+married             0.3233*** (0.0565)
+female*married     -0.3533*** (0.0756)
+educ                0.0866*** (0.0070)
+exper               0.0073*** (0.0015)
+R2 = 0.392   adjusted R2 = 0.386   n = 526
+single men      +0.0%
+married men    +32.3%
+single women   -11.1%
+married women  -14.1%</pre>
+
+  <p>Compared with single men, married men earn about 32% more, single women 11% less and married women 14% less. The marriage premium exists for men but not for women: \(\delta_3\) almost exactly cancels \(\delta_2\).</p>
+
+  <h2>Continuous × continuous</h2>
+
+  <p>Interactions are not limited to dummies. With two continuous variables,</p>
+  $$y = \beta_0 + \beta_1 x_1 + \beta_2 x_2 + \beta_3\, x_1 x_2 + u ,$$
+  <p>the effect of \(x_1\) is \(\beta_1 + \beta_3 x_2\): it changes continuously with \(x_2\), and the fitted lines fan out. \(\beta_1\) is the effect of \(x_1\) when \(x_2 = 0\), which may be far from the data, so it is better to report the effect at relevant values of \(x_2\), such as its mean, with its own standard error. We let the return to education depend on tenure, the years spent with the current employer.</p>
+
+<pre><code class="language-python">mt = ols(wage, [educ, exper, tenure, educ * tenure], ["educ", "exper", "tenure", "educ*tenure"])
+m, V = mt["b"], mt["V"]
+for t in [0, tenure.mean(), 20]:
+    w = np.array([0, 1, 0, 0, t])
+    print(f"tenure {t:4.1f}: effect of educ {w @ np.array(list(m.values())):.3f} ({np.sqrt(w @ V @ w):.3f})")
+ax = scatter(educ, wage, "education (years)", "wage ($)")
+for t in [0, 5, 20]:
+    ax.plot(e, m["const"] + m["exper"] * exper.mean() + m["tenure"] * t + (m["educ"] + m["educ*tenure"] * t) * e, lw=2, label=f"tenure {t}")
+ax.legend()
+plt.show()</code></pre>
+
+<pre class="output">const              -1.0971    (0.8612)
+educ                0.4566*** (0.0633)
+exper               0.0209*   (0.0119)
+tenure             -0.0974    (0.0741)
+educ*tenure         0.0222*** (0.0059)
+R2 = 0.325   adjusted R2 = 0.320   n = 526
+tenure  0.0: effect of educ 0.457 (0.063)
+tenure  5.1: effect of educ 0.570 (0.051)
+tenure 20.0: effect of educ 0.900 (0.095)</pre>
+
+  <figure class="article-figure">
+    <img src="../assets/img/articles/ff-cxc.svg" alt="Three lines of increasing slope, for tenure 0, 5 and 20 years, in a scatter of wage against education.">
+    <figcaption>The slope of education fans out with tenure.</figcaption>
+  </figure>
+
+  <p>One more year of education is worth $0.46 per hour for a worker who has just joined the firm, $0.57 at the average tenure of five years and $0.90 after 20 years with the same employer. Education pays more the longer workers stay.</p>
+
+  <h2>Choosing the form</h2>
+
+  <p>With so many options, how do we choose? The first guide is theory: whether an effect should fade, reverse or break at a threshold is an economic question before it is a statistical one. The second is a plot of the data. Among models with the same dependent variable, the adjusted \(R^2\), which penalizes every extra regressor, helps to compare fits. It cannot be used across models for \(y\) and for \(\log y\), because they explain different variations, and a good fit is never a substitute for checking that turning points and thresholds lie inside the data.</p>
+
+<pre><code class="language-python">mlog = ols(wage, [educ, lx], ["educ", "log(exper)"])
+for name, m in [("linear", m0), ("log(exper)", mlog), ("quadratic", mq), ("cubic", mc), ("reciprocal", mr), ("piecewise", mk)]:
+    print(f"{name:12s}{m['r2a']:.3f}")</code></pre>
+
+<pre class="output">const              -4.5641*** (0.7894)
+educ                0.6271*** (0.0514)
+log(exper)          1.0784*** (0.1335)
+R2 = 0.257   adjusted R2 = 0.255   n = 526
+linear      0.222
+log(exper)  0.255
+quadratic   0.265
+cubic       0.264
+reciprocal  0.234
+piecewise   0.259</pre>
+
+  <p>With experience entered in different ways, the quadratic has the highest adjusted \(R^2\), followed closely by the cubic and the piecewise model.</p>
+
+  <h2>Takeaways</h2>
+
+  <p>Every form in this article is linear in the parameters, so OLS, standard errors and tests work exactly as in the simple model. What changes is the reading of the coefficients. Logs turn effects into percentages and elasticities; squares, reciprocals and thresholds let the effect of a variable change along its range; dummies shift the line, and interactions change its slope. Whenever a variable appears in more than one term, its coefficient alone is the effect at zero of the other terms, and the effect worth reporting is the one evaluated at relevant values, with its standard error.</p>
+
+  <aside class="support-box">
+    <p>If this article was useful, you can support the series with a coffee, or follow it on LinkedIn.</p>
+    <div class="btn-row">
+    <a class="btn btn-primary" href="https://ko-fi.com/corradobotta" target="_blank" rel="noopener" data-goatcounter-click="ko-fi-functional-form" data-goatcounter-title="Ko-fi: functional form">&#9749; Buy me a coffee</a>
+    <a class="btn" href="https://www.linkedin.com/in/corrado-botta-4a685079/" target="_blank" rel="noopener" data-goatcounter-click="linkedin-functional-form" data-goatcounter-title="LinkedIn: functional form">Follow on LinkedIn</a>
+    </div>
+  </aside>
+
+  <p class="article-ref">Reference: J. M. Wooldridge, <em>Introductory Econometrics: A Modern Approach</em>, 7th ed., Cengage, 2020. Data: WAGE1, from the book.</p>
+
+  <nav class="article-nav">
+    <a href="../articles.html">&larr; All articles</a>
+  </nav>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div>Corrado Botta</div>
+    <div class="footer-links">
+      <a href="mailto:corrado.botta@unibocconi.it">corrado.botta@unibocconi.it</a>
+      <a href="https://www.linkedin.com/in/corrado-botta-4a685079/" target="_blank" rel="noopener">LinkedIn</a>
+      <a href="https://www.youtube.com/@corradobotta" target="_blank" rel="noopener">YouTube</a>
+      <a href="https://faculty.unibocconi.it/corradobotta/" target="_blank" rel="noopener">Bocconi faculty page</a>
+      <a href="https://scholar.google.com/citations?user=FTNSh2AAAAAJ&amp;hl=en" target="_blank" rel="noopener">Google Scholar</a>
+      <a href="https://papers.ssrn.com/sol3/cf_dev/AbsByAuth.cfm?per_id=6429627" target="_blank" rel="noopener">SSRN</a>
+    </div>
+  </div>
+</footer>
+
+<script src="../assets/js/main.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  renderMathInElement(document.body, {
+    delimiters: [
+      { left: "$$", right: "$$", display: true },
+      { left: "\\(", right: "\\)", display: false }
+    ],
+    ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"]
+  });
+  hljs.highlightAll();
+});
+</script>
+</body>
+</html>
